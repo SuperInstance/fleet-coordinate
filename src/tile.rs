@@ -97,18 +97,26 @@ impl TileCoordination {
         }
     }
 
-    pub fn add_tile(&mut self, tile: FleetTile) {
-        if !self.tiles.iter().any(|t| t.question == tile.question) {
-            self.tiles.push(tile.clone());
-            self.pending_tiles.push(tile.question.clone());
+    /// False, keeping the first one, if a tile with this question is already held.
+    pub fn add_tile(&mut self, tile: FleetTile) -> bool {
+        if self.tiles.iter().any(|t| t.question == tile.question) {
+            return false;
         }
+        self.pending_tiles.push(tile.question.clone());
+        self.tiles.push(tile);
+        true
     }
 
-    pub fn mark_consensus(&mut self, question: &str) {
+    /// Record the caller's decision. False if no tile has this question.
+    pub fn mark_consensus(&mut self, question: &str) -> bool {
+        if !self.tiles.iter().any(|t| t.question == question) {
+            return false;
+        }
         self.pending_tiles.retain(|q| q != question);
-        if !self.consensus_tiles.contains(&question.to_string()) {
+        if !self.consensus_tiles.iter().any(|q| q == question) {
             self.consensus_tiles.push(question.to_string());
         }
+        true
     }
 
     pub fn tile_count(&self) -> usize {
@@ -124,6 +132,9 @@ pub fn tile_to_glue(tile: &FleetTile) -> Vec<u8> {
         "question": tile.question,
         "answer": tile.answer,
         "author": tile.author,
+        "domain": tile.domain,
+        "tags": tile.tags,
+        "timestamp": tile.timestamp,
     });
     serde_json::to_vec(&msg).unwrap_or_default()
 }

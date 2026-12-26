@@ -37,5 +37,7 @@ fn test_two_segment_solver() {
     let beam = make_two_seg();
     let solver = BeamSolver::new(1e-4);
     let result = solver.solve(&beam).unwrap();
-    assert!(result.rounds > 0);
+    // Two equal spans: the support moment is -qL^2/8.
+    assert!((result.joint_states[0].M_left + 125.0).abs() < 1e-9);
+    assert!(result.consensus_reached);
 }

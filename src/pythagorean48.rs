@@ -80,36 +80,36 @@ impl TrustVector {
             (40, 41, -9, 41),
             (-40, 41, -9, 41),
             // 15-8-17 triangles (4 more, same as 8-15-17 but swapped)
-            (15, 17, -8, 17),
-            (-15, 17, -8, 17),
-            (15, 17, 8, 17),
-            (-15, 17, 8, 17),
+            (20, 29, 21, 29),
+            (-20, 29, 21, 29),
+            (20, 29, -21, 29),
+            (-20, 29, -21, 29),
         ]
     }
 
     /// Decode to floating point (x, y)
-    pub fn to_f32(&self) -> (f32, f32) {
-        let (xn, xd, yn, yd) = Self::all_directions()[self.0 as usize];
-        (xn as f32 / xd as f32, yn as f32 / yd as f32)
+    /// The unit vector for this index; `None` for an index of 48 or more.
+    pub fn to_f32(&self) -> Option<(f32, f32)> {
+        let (xn, xd, yn, yd) = *Self::all_directions().get(usize::from(self.0))?;
+        Some((xn as f32 / xd as f32, yn as f32 / yd as f32))
     }
 
-    /// Encode from floating point — finds nearest of 48 directions
-    pub fn from_f32(x: f32, y: f32) -> Self {
-        let mut best = 0;
-        let mut best_dist = f32::MAX;
-        for (i, (xn, xd, yn, yd)) in Self::all_directions().iter().enumerate() {
-            let dx = x - (*xn as f32 / *xd as f32);
-            let dy = y - (*yn as f32 / *yd as f32);
-            let dist = dx * dx + dy * dy;
-            if dist < best_dist {
-                best_dist = dist;
-                best = i;
-            }
+    /// The listed direction closest to the direction of `(x, y)`. The length is
+    /// not kept. `None` for a zero or non-finite vector.
+    pub fn from_f32(x: f32, y: f32) -> Option<Self> {
+        if !x.is_finite() || !y.is_finite() || (x == 0.0 && y == 0.0) {
+            return None;
         }
-        TrustVector(best as u8)
+        let (x, y) = (f64::from(x), f64::from(y));
+        let along = |i: usize| {
+            let (xn, xd, yn, yd) = Self::all_directions()[i];
+            x * f64::from(xn) / f64::from(xd) + y * f64::from(yn) / f64::from(yd)
+        };
+        (0..Self::COUNT)
+            .max_by(|&i, &j| along(i).total_cmp(&along(j)))
+            .map(|i| TrustVector(i as u8))
     }
 
-    /// Information content in bits (log₂ 48)
     pub fn bits(&self) -> f64 {
         5.58496
     }
@@ -127,17 +127,17 @@ impl TrustTopology {
     }
 
     /// Encode a trust vector from (x, y) direction → 6 bits
-    pub fn encode(&self, x: f32, y: f32) -> TrustVector {
+    pub fn encode(&self, x: f32, y: f32) -> Option<TrustVector> {
         TrustVector::from_f32(x, y)
     }
 
     /// Decode from 6 bits → exact (x, y) direction
-    pub fn decode(&self, v: TrustVector) -> (f32, f32) {
+    pub fn decode(&self, v: TrustVector) -> Option<(f32, f32)> {
         v.to_f32()
     }
 
     /// Encode a batch of trust relationships
-    pub fn encode_batch(&self, vectors: &[[f32; 2]]) -> Vec<TrustVector> {
+    pub fn encode_batch(&self, vectors: &[[f32; 2]]) -> Option<Vec<TrustVector>> {
         vectors.iter().map(|v| self.encode(v[0], v[1])).collect()
     }
 
@@ -158,26 +158,20 @@ impl Default for TrustTopology {
 ///
 /// For each edge (i, j), compute the trust direction as the vector
 /// from agent i to agent j, then encode as nearest Pythagorean48 direction.
+/// One direction per pair, from the first position to the second. `None` if a
+/// pair names a missing position or two positions have no direction between them.
 pub fn build_trust_topology(
     _agents: &[u64],
     neighbor_pairs: &[(usize, usize)],
     positions: &[[f32; 2]],
-) -> Vec<TrustVector> {
-    let mut trust_vectors = Vec::new();
-    for &(i, j) in neighbor_pairs {
-        let (x, y) = (
-            positions[j][0] - positions[i][0],
-            positions[j][1] - positions[i][1],
-        );
-        let mag = (x * x + y * y).sqrt();
-        let (nx, ny) = if mag > 1e-6 {
-            (x / mag, y / mag)
-        } else {
-            (0.0, 1.0)
-        };
-        trust_vectors.push(TrustVector::from_f32(nx, ny));
-    }
-    trust_vectors
+) -> Option<Vec<TrustVector>> {
+    neighbor_pairs
+        .iter()
+        .map(|&(i, j)| {
+            let (from, to) = (positions.get(i)?, positions.get(j)?);
+            TrustVector::from_f32(to[0] - from[0], to[1] - from[1])
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -188,8 +182,8 @@ mod tests {
     fn test_no_drift() {
         // Encode/decode round-trip should be bit-identical
         let original = (0.6_f32, 0.8_f32);
-        let encoded = TrustVector::from_f32(original.0, original.1);
-        let (dx, dy) = encoded.to_f32();
+        let encoded = TrustVector::from_f32(original.0, original.1).unwrap();
+        let (dx, dy) = encoded.to_f32().unwrap();
         assert!((dx - original.0).abs() < 0.01);
         assert!((dy - original.1).abs() < 0.01);
     }
@@ -198,7 +192,7 @@ mod tests {
     fn test_all_48_directions_on_circle() {
         for i in 0..48 {
             let v = TrustVector(i as u8);
-            let (x, y) = v.to_f32();
+            let (x, y) = v.to_f32().unwrap();
             let mag = (x * x + y * y).sqrt();
             assert!(
                 (mag - 1.0).abs() < 0.001,
@@ -215,8 +209,8 @@ mod tests {
     #[test]
     fn test_trust_topology_encode_decode() {
         let topology = TrustTopology::new();
-        let v = topology.encode(0.6, 0.8);
-        let (x, y) = topology.decode(v);
+        let v = topology.encode(0.6, 0.8).unwrap();
+        let (x, y) = topology.decode(v).unwrap();
         assert!((x - 0.6).abs() < 0.01);
         assert!((y - 0.8).abs() < 0.01);
     }

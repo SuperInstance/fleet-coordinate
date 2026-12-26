@@ -1,4 +1,4 @@
-use fleet_coordinate::zhc::{ConsensusResult, ZhcConsensus};
+use fleet_coordinate::zhc::ZhcConsensus;
 
 #[test]
 fn test_zhc_three_agent_rigid() {

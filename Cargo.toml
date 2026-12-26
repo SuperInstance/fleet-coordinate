@@ -1,23 +1,19 @@
 [package]
 name = "fleet-coordinate"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
-description = "Fleet coordination via zero-holonomy consensus and Laman rigidity"
+description = "Checks on an agent graph: planar rigidity, neighbour agreement, a 48-direction table, continuous-beam moments"
+exclude = ["INTEGRATION.md", ".github/"]
 readme = "README.md"
 license = "MIT"
 repository = "https://github.com/SuperInstance/fleet-coordinate"
-keywords = ["consensus", "fleet", "rigidity", "coordination", "holonomy"]
-categories = ["concurrency", "distributed", "network"]
+keywords = ["fleet", "rigidity", "graph", "coordination", "beam"]
+categories = ["algorithms", "science"]
 rust-version = "1.70"
 
 [dependencies]
-pythagorean48-codes = "0.1.0"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
-
-[dev-dependencies]
-approx = "0.5"
-criterion = "0.5"
 
 [lib]
 path = "src/lib.rs"

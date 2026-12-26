@@ -1,11 +1,5 @@
-//! fleet-coordinate — Geometric constraint satisfaction for fleet coordination
-//!
-//! Unifies three mathematical results: Zero Holonomy Consensus (ZHC),
-//! Beam Joint Equilibrium, and Pythagorean48 trust topology.
-//!
-//! Key theorem: A fleet with Laman-rigid constraint topology
-//! (2V-3 edges, no over-constrained cycles) is provably
-//! self-coordinating without voting.
+//! Checks on a small agent graph: planar rigidity, agreement between
+//! neighbouring state directions, a 48-direction table, and a continuous-beam solver.
 
 pub mod beam;
 pub mod emergence;

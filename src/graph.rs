@@ -29,6 +29,7 @@ pub struct FleetAgent {
 
 /// The fleet constraint graph
 #[derive(Clone, Debug, Serialize, Deserialize)]
+#[serde(try_from = "SavedGraph")]
 pub struct FleetGraph {
     agents: Vec<FleetAgent>,
     /// O(1) agent lookup by ID — mirrors FM's tile_index pattern
@@ -47,45 +48,36 @@ impl FleetGraph {
         }
     }
 
-    pub fn add_agent(&mut self, id: u64, position: [f64; 2], capabilities: Vec<String>) {
-        if let std::collections::hash_map::Entry::Vacant(e) = self.adjacency.entry(id) {
-            e.insert(HashSet::new());
-            let idx = self.agents.len();
-            self.agent_index.insert(id, idx);
-            self.agents.push(FleetAgent {
-                id,
-                position,
-                neighbors: vec![],
-                capabilities,
-            });
+    /// Returns false, changing nothing, if the id is already there.
+    pub fn add_agent(&mut self, id: u64, position: [f64; 2], capabilities: Vec<String>) -> bool {
+        if self.adjacency.contains_key(&id) {
+            return false;
         }
+        self.adjacency.insert(id, HashSet::new());
+        self.agent_index.insert(id, self.agents.len());
+        self.agents.push(FleetAgent {
+            id,
+            position,
+            neighbors: vec![],
+            capabilities,
+        });
+        true
     }
 
-    pub fn add_edge(&mut self, a: u64, b: u64) {
-        // Only count as one edge (undirected) even though we store both directions
-        let mut new_edge = false;
-        if let Some(set) = self.adjacency.get_mut(&a) {
-            if set.insert(b) {
-                new_edge = true;
-                if let Some(agent) = self.agents.iter_mut().find(|ag| ag.id == a) {
-                    if !agent.neighbors.contains(&b) {
-                        agent.neighbors.push(b);
-                    }
-                }
-            }
+    /// Returns false, changing nothing, unless `a` and `b` are two different
+    /// known agents not yet joined.
+    pub fn add_edge(&mut self, a: u64, b: u64) -> bool {
+        let (Some(&ia), Some(&ib)) = (self.agent_index.get(&a), self.agent_index.get(&b)) else {
+            return false;
+        };
+        if a == b || !self.adjacency.entry(a).or_default().insert(b) {
+            return false;
         }
-        if let Some(set) = self.adjacency.get_mut(&b) {
-            if set.insert(a) {
-                if new_edge {
-                    self.edge_count += 1;
-                }
-                if let Some(agent) = self.agents.iter_mut().find(|ag| ag.id == b) {
-                    if !agent.neighbors.contains(&a) {
-                        agent.neighbors.push(a);
-                    }
-                }
-            }
-        }
+        self.adjacency.entry(b).or_default().insert(a);
+        self.agents[ia].neighbors.push(b);
+        self.agents[ib].neighbors.push(a);
+        self.edge_count += 1;
+        true
     }
 
     pub fn V(&self) -> usize {
@@ -103,56 +95,58 @@ impl FleetGraph {
     /// 2. Every subgraph with v' vertices has E' ≤ 2v' - 3
     ///
     /// For small graphs (V < 3), just check main condition.
-    pub fn check_laman_rigidity(&self) -> RigidityResult {
-        let V = self.V();
-        let E = self.E();
-
-        // Condition 1: E = 2V - 3 (with tolerance for small graphs)
-        let expected_E = 2 * V - 3;
-        let e_ratio = if expected_E > 0 {
-            E as f64 / expected_E as f64
-        } else {
-            1.0
-        };
-
-        // For V < 3, skip subgraph check (triangle is minimum rigid structure)
-        let subgraph_check = if V < 3 {
-            true
-        } else {
-            let mut ok = true;
-            for agent in &self.agents {
-                let v_prime = agent.neighbors.len() + 1;
-                let e_prime = agent.neighbors.len();
-                if v_prime >= 2 && e_prime > 2 * v_prime - 3 {
-                    ok = false;
-                    break;
+    /// Number of connected components.
+    pub fn components(&self) -> usize {
+        let mut seen = vec![false; self.agents.len()];
+        let mut count = 0;
+        for start in 0..self.agents.len() {
+            if seen[start] {
+                continue;
+            }
+            count += 1;
+            seen[start] = true;
+            let mut stack = vec![start];
+            while let Some(v) = stack.pop() {
+                for n in &self.agents[v].neighbors {
+                    let w = self.agent_index[n];
+                    if !seen[w] {
+                        seen[w] = true;
+                        stack.push(w);
+                    }
                 }
             }
-            ok
-        };
+        }
+        count
+    }
 
-        let is_rigid = (e_ratio - 1.0).abs() < 0.05 && subgraph_check; // 5% tolerance
-
-        // Betti number β₁ = E - V + C (number of independent cycles)
-        let H1 = if E >= V { E - V + 1 } else { 0 };
-
+    /// Generic rigidity in the plane by the (2,3) pebble game (Jacobs and
+    /// Hendrickson, 1997). It looks only at which agents are joined, not at
+    /// their positions.
+    pub fn check_laman_rigidity(&self) -> RigidityResult {
+        let v = self.agents.len();
+        let e = self.edge_count;
+        let independent = pebble_game(
+            v,
+            self.agents.iter().enumerate().flat_map(|(i, a)| {
+                a.neighbors
+                    .iter()
+                    .map(move |n| (i, self.agent_index[n]))
+                    .filter(|&(i, j)| i < j)
+            }),
+        );
+        let expected = if v < 2 { 0 } else { 2 * v - 3 };
+        let is_rigid = v > 0 && independent == expected;
         RigidityResult {
             is_rigid,
-            V,
-            E,
-            expected_E,
-            h1_dimension: H1,
-            critical_subgraphs: vec![],
-            max_neighbors: self
-                .agents
-                .iter()
-                .map(|a| a.neighbors.len())
-                .max()
-                .unwrap_or(0),
+            is_minimally_rigid: is_rigid && e == expected,
+            V: v,
+            E: e,
+            expected_E: expected,
+            h1_dimension: (e + self.components()).saturating_sub(v),
+            max_neighbors: self.max_neighbors(),
         }
     }
 
-    /// Maximum neighbors for any agent (Laman's theorem: 2V-3 for V≥3)
     pub fn max_neighbors(&self) -> usize {
         self.agents
             .iter()
@@ -187,16 +181,105 @@ impl Default for FleetGraph {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct RigidityResult {
     /// True if graph is generically rigid (2D)
+    /// Generically rigid: no part can flex.
     pub is_rigid: bool,
+    /// Rigid with no spare edge (a Laman graph).
+    pub is_minimally_rigid: bool,
     pub V: usize,
     pub E: usize,
     pub expected_E: usize,
     /// H¹ dimension = number of independent cycles
     pub h1_dimension: usize,
     /// Agent IDs of over-constrained subgraphs
-    pub critical_subgraphs: Vec<u64>,
     /// Maximum neighbor count across all agents
     pub max_neighbors: usize,
+}
+
+/// Number of independent edges in the (2,3) sparsity sense.
+fn pebble_game(v: usize, edges: impl Iterator<Item = (usize, usize)>) -> usize {
+    let mut pebbles = vec![2u8; v];
+    // Accepted edges, directed away from the vertex whose pebble covers them.
+    let mut out: Vec<Vec<usize>> = vec![Vec::new(); v];
+    let mut accepted = 0;
+    let full = (2 * v).saturating_sub(3);
+    for (a, b) in edges {
+        if accepted >= full {
+            break;
+        }
+        while pebbles[a] + pebbles[b] < 4 {
+            if !(pebbles[a] < 2 && fetch(a, b, &mut pebbles, &mut out))
+                && !(pebbles[b] < 2 && fetch(b, a, &mut pebbles, &mut out))
+            {
+                break;
+            }
+        }
+        if pebbles[a] + pebbles[b] == 4 {
+            pebbles[a] -= 1;
+            out[a].push(b);
+            accepted += 1;
+        }
+    }
+    accepted
+}
+
+/// Move one free pebble to `root` along a directed path that avoids `other`.
+fn fetch(root: usize, other: usize, pebbles: &mut [u8], out: &mut [Vec<usize>]) -> bool {
+    let mut parent = vec![usize::MAX; pebbles.len()];
+    parent[root] = root;
+    parent[other] = other;
+    let mut stack = vec![root];
+    while let Some(x) = stack.pop() {
+        for i in 0..out[x].len() {
+            let y = out[x][i];
+            if parent[y] != usize::MAX {
+                continue;
+            }
+            parent[y] = x;
+            if pebbles[y] > 0 {
+                pebbles[y] -= 1;
+                pebbles[root] += 1;
+                let mut at = y;
+                while at != root {
+                    let from = parent[at];
+                    if let Some(k) = out[from].iter().position(|&n| n == at) {
+                        out[from].swap_remove(k);
+                    }
+                    out[at].push(from);
+                    at = from;
+                }
+                return true;
+            }
+            stack.push(y);
+        }
+    }
+    false
+}
+
+/// What a saved graph is rebuilt from, so that a loaded graph is consistent.
+#[derive(Deserialize)]
+struct SavedGraph {
+    agents: Vec<FleetAgent>,
+}
+
+impl TryFrom<SavedGraph> for FleetGraph {
+    type Error = String;
+    fn try_from(saved: SavedGraph) -> Result<Self, String> {
+        let mut graph = FleetGraph::new();
+        for a in &saved.agents {
+            if !graph.add_agent(a.id, a.position, a.capabilities.clone()) {
+                return Err(format!("agent {} appears twice", a.id));
+            }
+        }
+        for a in &saved.agents {
+            for &n in &a.neighbors {
+                if n == a.id || !graph.agent_index.contains_key(&n) {
+                    return Err(format!("agent {} has a bad neighbour {n}", a.id));
+                }
+                graph.add_edge(a.id, n);
+            }
+        }
+        Ok(graph)
+    }
 }
 
 #[cfg(test)]
@@ -254,7 +337,9 @@ mod tests {
         }
 
         let result = graph.check_laman_rigidity();
-        assert!(!result.is_rigid); // Over-constrained
+        // Rigid, with edges to spare.
+        assert!(result.is_rigid);
+        assert!(!result.is_minimally_rigid);
         assert_eq!(result.max_neighbors, 11);
     }
 
@@ -314,7 +399,7 @@ mod tests {
         for i in 0..50 {
             let agent = graph
                 .get_agent(i * 2)
-                .expect(&format!("agent {} should exist", i * 2));
+                .unwrap_or_else(|| panic!("agent {} should exist", i * 2));
             assert_eq!(agent.id, i * 2);
         }
     }
