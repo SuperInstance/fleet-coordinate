@@ -52,7 +52,12 @@ impl FleetGraph {
             e.insert(HashSet::new());
             let idx = self.agents.len();
             self.agent_index.insert(id, idx);
-            self.agents.push(FleetAgent { id, position, neighbors: vec![], capabilities });
+            self.agents.push(FleetAgent {
+                id,
+                position,
+                neighbors: vec![],
+                capabilities,
+            });
         }
     }
 
@@ -104,7 +109,11 @@ impl FleetGraph {
 
         // Condition 1: E = 2V - 3 (with tolerance for small graphs)
         let expected_E = 2 * V - 3;
-        let e_ratio = if expected_E > 0 { E as f64 / expected_E as f64 } else { 1.0 };
+        let e_ratio = if expected_E > 0 {
+            E as f64 / expected_E as f64
+        } else {
+            1.0
+        };
 
         // For V < 3, skip subgraph check (triangle is minimum rigid structure)
         let subgraph_check = if V < 3 {
@@ -123,7 +132,7 @@ impl FleetGraph {
         };
 
         let is_rigid = (e_ratio - 1.0).abs() < 0.05 && subgraph_check; // 5% tolerance
-        
+
         // Betti number β₁ = E - V + C (number of independent cycles)
         let H1 = if E >= V { E - V + 1 } else { 0 };
 
@@ -134,23 +143,37 @@ impl FleetGraph {
             expected_E,
             h1_dimension: H1,
             critical_subgraphs: vec![],
-            max_neighbors: self.agents.iter().map(|a| a.neighbors.len()).max().unwrap_or(0),
+            max_neighbors: self
+                .agents
+                .iter()
+                .map(|a| a.neighbors.len())
+                .max()
+                .unwrap_or(0),
         }
     }
 
     /// Maximum neighbors for any agent (Laman's theorem: 2V-3 for V≥3)
     pub fn max_neighbors(&self) -> usize {
-        self.agents.iter().map(|a| a.neighbors.len()).max().unwrap_or(0)
+        self.agents
+            .iter()
+            .map(|a| a.neighbors.len())
+            .max()
+            .unwrap_or(0)
     }
 
     /// Get agent by ID — O(1) via HashMap index
     pub fn get_agent(&self, id: u64) -> Option<&FleetAgent> {
-        self.agent_index.get(&id).and_then(|&idx| self.agents.get(idx))
+        self.agent_index
+            .get(&id)
+            .and_then(|&idx| self.agents.get(idx))
     }
 
     /// Get neighbors of an agent
     pub fn get_neighbors(&self, id: u64) -> Vec<u64> {
-        self.adjacency.get(&id).map(|s| s.iter().copied().collect::<Vec<u64>>()).unwrap_or_default()
+        self.adjacency
+            .get(&id)
+            .map(|s| s.iter().copied().collect::<Vec<u64>>())
+            .unwrap_or_default()
     }
 }
 
@@ -225,7 +248,7 @@ mod tests {
             graph.add_agent(i as u64, [i as f64, 0.0], vec![]);
         }
         for i in 0..12 {
-            for j in (i+1)..12 {
+            for j in (i + 1)..12 {
                 graph.add_edge(i as u64, j as u64);
             }
         }
@@ -267,7 +290,11 @@ mod tests {
         }
         let elapsed = start.elapsed();
         // Should be very fast (< 1ms for 100 lookups)
-        assert!(elapsed.as_secs_f64() < 0.001, "O(1) lookup took {}s for 100 agents", elapsed.as_secs_f64());
+        assert!(
+            elapsed.as_secs_f64() < 0.001,
+            "O(1) lookup took {}s for 100 agents",
+            elapsed.as_secs_f64()
+        );
     }
 
     #[test]
@@ -285,7 +312,9 @@ mod tests {
             graph.add_agent(i * 2, [i as f64, 0.0], vec![]);
         }
         for i in 0..50 {
-            let agent = graph.get_agent(i * 2).expect(&format!("agent {} should exist", i * 2));
+            let agent = graph
+                .get_agent(i * 2)
+                .expect(&format!("agent {} should exist", i * 2));
             assert_eq!(agent.id, i * 2);
         }
     }

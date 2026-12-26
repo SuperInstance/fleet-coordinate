@@ -37,31 +37,47 @@ pub enum BoundaryCondition {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Material {
     pub youngs_modulus: f64, // GPa
-    pub density: f64,         // g/cm³
+    pub density: f64,        // g/cm³
     pub yield_strength: f64, // MPa
 }
 
 impl Material {
     pub fn cedar() -> Self {
-        Self { youngs_modulus: 6.0, density: 0.4, yield_strength: 40.0 }
+        Self {
+            youngs_modulus: 6.0,
+            density: 0.4,
+            yield_strength: 40.0,
+        }
     }
     pub fn oak() -> Self {
-        Self { youngs_modulus: 12.0, density: 0.7, yield_strength: 80.0 }
+        Self {
+            youngs_modulus: 12.0,
+            density: 0.7,
+            yield_strength: 80.0,
+        }
     }
     pub fn fiberglass() -> Self {
-        Self { youngs_modulus: 30.0, density: 2.0, yield_strength: 200.0 }
+        Self {
+            youngs_modulus: 30.0,
+            density: 2.0,
+            yield_strength: 200.0,
+        }
     }
     pub fn steel() -> Self {
-        Self { youngs_modulus: 200.0, density: 7.8, yield_strength: 600.0 }
+        Self {
+            youngs_modulus: 200.0,
+            density: 7.8,
+            yield_strength: 600.0,
+        }
     }
 }
 
 /// Cross-sectional shape of a beam
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CrossSection {
-    pub area: f64,      // mm²
-    pub ix: f64,        // second moment of area, mm⁴
-    pub radius: f64,    // effective radius, mm
+    pub area: f64,   // mm²
+    pub ix: f64,     // second moment of area, mm⁴
+    pub radius: f64, // effective radius, mm
 }
 
 impl CrossSection {
@@ -85,7 +101,7 @@ impl CrossSection {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SegmentConfig {
     pub id: usize,
-    pub length: f64,        // mm
+    pub length: f64, // mm
     pub material: Material,
     pub section: CrossSection,
     pub left_bc: BoundaryCondition,
@@ -127,8 +143,14 @@ impl MultiSegmentBeam {
 /// (T, M, y, θ) at left side and right side of one joint
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
 pub struct JointState {
-    pub T_left: f64,  pub M_left: f64,  pub y_left: f64,  pub theta_left: f64,
-    pub T_right: f64, pub M_right: f64, pub y_right: f64, pub theta_right: f64,
+    pub T_left: f64,
+    pub M_left: f64,
+    pub y_left: f64,
+    pub theta_left: f64,
+    pub T_right: f64,
+    pub M_right: f64,
+    pub y_right: f64,
+    pub theta_right: f64,
 }
 
 impl JointState {
@@ -145,7 +167,7 @@ impl JointState {
     /// Norm of the residual vector
     pub fn residual_norm(&self) -> f64 {
         let r = self.residual();
-        (r[0]*r[0] + r[1]*r[1] + r[2]*r[2] + r[3]*r[3]).sqrt()
+        (r[0] * r[0] + r[1] * r[1] + r[2] * r[2] + r[3] * r[3]).sqrt()
     }
 
     /// True if residual norm is below tolerance (consensus reached)
@@ -156,15 +178,29 @@ impl JointState {
     /// Create from a flat array [T_left, M_left, y_left, theta_left, T_right, ...]
     pub fn from_array(a: &[f64; 8]) -> Self {
         Self {
-            T_left: a[0], M_left: a[1], y_left: a[2], theta_left: a[3],
-            T_right: a[4], M_right: a[5], y_right: a[6], theta_right: a[7],
+            T_left: a[0],
+            M_left: a[1],
+            y_left: a[2],
+            theta_left: a[3],
+            T_right: a[4],
+            M_right: a[5],
+            y_right: a[6],
+            theta_right: a[7],
         }
     }
 
     /// Flatten to array
     pub fn to_array(&self) -> [f64; 8] {
-        [self.T_left, self.M_left, self.y_left, self.theta_left,
-         self.T_right, self.M_right, self.y_right, self.theta_right]
+        [
+            self.T_left,
+            self.M_left,
+            self.y_left,
+            self.theta_left,
+            self.T_right,
+            self.M_right,
+            self.y_right,
+            self.theta_right,
+        ]
     }
 }
 
@@ -186,7 +222,10 @@ pub struct BeamSolver {
 
 impl BeamSolver {
     pub fn new(tolerance: f64) -> Self {
-        Self { tolerance, max_iterations: 500 }
+        Self {
+            tolerance,
+            max_iterations: 500,
+        }
     }
 
     /// Solve joint equilibrium for a multi-segment beam
@@ -208,8 +247,14 @@ impl BeamSolver {
         // Initialize joint state (zero internal forces, flat beam)
         let mut states: Vec<JointState> = (0..n_joints)
             .map(|_| JointState {
-                T_left: 0.0, M_left: 0.0, y_left: 0.0, theta_left: 0.0,
-                T_right: 0.0, M_right: 0.0, y_right: 0.0, theta_right: 0.0,
+                T_left: 0.0,
+                M_left: 0.0,
+                y_left: 0.0,
+                theta_left: 0.0,
+                T_right: 0.0,
+                M_right: 0.0,
+                y_right: 0.0,
+                theta_right: 0.0,
             })
             .collect();
 
@@ -273,14 +318,16 @@ mod tests {
 
     fn make_two_segment_beam() -> MultiSegmentBeam {
         let seg1 = SegmentConfig {
-            id: 0, length: 1000.0,
+            id: 0,
+            length: 1000.0,
             material: Material::oak(),
             section: CrossSection::circular(20.0),
             left_bc: BoundaryCondition::Pinned,
             right_bc: BoundaryCondition::Pinned,
         };
         let seg2 = SegmentConfig {
-            id: 1, length: 1000.0,
+            id: 1,
+            length: 1000.0,
             material: Material::oak(),
             section: CrossSection::circular(20.0),
             left_bc: BoundaryCondition::Pinned,
@@ -288,7 +335,11 @@ mod tests {
         };
         MultiSegmentBeam {
             segments: vec![seg1, seg2],
-            joints: vec![JointConfig { left_segment_id: 0, right_segment_id: 1, equilibrium_tolerance: 1e-6 }],
+            joints: vec![JointConfig {
+                left_segment_id: 0,
+                right_segment_id: 1,
+                equilibrium_tolerance: 1e-6,
+            }],
             distributed_load: 0.001, // N/mm
         }
     }
@@ -304,8 +355,14 @@ mod tests {
     #[test]
     fn test_joint_state_residual() {
         let state = JointState {
-            T_left: 1.0, M_left: 2.0, y_left: 3.0, theta_left: 4.0,
-            T_right: 1.0, M_right: 2.0, y_right: 3.0, theta_right: 4.0, // perfect match
+            T_left: 1.0,
+            M_left: 2.0,
+            y_left: 3.0,
+            theta_left: 4.0,
+            T_right: 1.0,
+            M_right: 2.0,
+            y_right: 3.0,
+            theta_right: 4.0, // perfect match
         };
         assert!(state.consensus_reached(1e-9));
     }

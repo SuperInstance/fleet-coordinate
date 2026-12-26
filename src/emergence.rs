@@ -35,7 +35,11 @@ impl EmergenceResult {
     pub fn has_emergence(&self) -> bool {
         // For V>=3, Laman-rigid: E = 2V-3 → H¹ = V-2
         // Over-rigid (emergence): E > 2V-3 → H¹ > V-2
-        let rigidity_threshold = if self.n_vertices >= 3 { 2 * self.n_vertices - 3 } else { 0 };
+        let rigidity_threshold = if self.n_vertices >= 3 {
+            2 * self.n_vertices - 3
+        } else {
+            0
+        };
         self.n_edges > rigidity_threshold
     }
 }
@@ -111,7 +115,11 @@ impl EmergenceDetector {
         } else {
             0
         };
-        let threshold = if n_vertices >= 3 { 2 * n_vertices - 3 } else { 0 };
+        let threshold = if n_vertices >= 3 {
+            2 * n_vertices - 3
+        } else {
+            0
+        };
         let detected = n_edges > threshold;
 
         // Confidence: how well-connected the fleet is for coordination
@@ -119,11 +127,15 @@ impl EmergenceDetector {
         // E = 2V-3 (minimal rigid) → confidence = 0.5
         // E = V (just connected) → confidence = 0.0
         // E >> 2V-3 (highly connected) → confidence → 1.0
-        let threshold = if n_vertices >= 3 { 2 * n_vertices - 3 } else { 0 };
-        let connectivity = if n_vertices > 0 { 
-            (n_edges as f64 - threshold as f64) / (n_vertices as f64 * 2.0) 
-        } else { 
-            0.0 
+        let threshold = if n_vertices >= 3 {
+            2 * n_vertices - 3
+        } else {
+            0
+        };
+        let connectivity = if n_vertices > 0 {
+            (n_edges as f64 - threshold as f64) / (n_vertices as f64 * 2.0)
+        } else {
+            0.0
         };
         let confidence = 0.5 + connectivity.clamp(0.0, 0.5);
 
@@ -185,7 +197,10 @@ mod tests {
         for V in [3, 5, 10, 50] {
             let E = 2 * V - 3;
             let result = EmergenceDetector::detect(V, E, 1);
-            assert!(!result.emergence_detected, "V={V} E={E} should be exactly rigid, no emergence");
+            assert!(
+                !result.emergence_detected,
+                "V={V} E={E} should be exactly rigid, no emergence"
+            );
         }
     }
 

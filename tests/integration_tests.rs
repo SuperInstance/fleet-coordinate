@@ -1,4 +1,4 @@
-use fleet_coordinate::{FleetCoordinate, Config};
+use fleet_coordinate::{Config, FleetCoordinate};
 
 #[test]
 fn test_three_agent_triangle_self_coordinating() {

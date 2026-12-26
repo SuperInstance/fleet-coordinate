@@ -4,12 +4,12 @@
 
 use serde::{Deserialize, Serialize};
 
-pub use crate::zhc::ZhcConsensus;
-pub use crate::beam::{BeamSolver, JointEquilibrium, MultiSegmentBeam, JointState};
-pub use crate::pythagorean48::{TrustTopology, TrustVector};
-pub use crate::graph::{FleetGraph, RigidityResult};
-pub use crate::tile::{FleetTile, TileCoordination};
+pub use crate::beam::{BeamSolver, JointEquilibrium, JointState, MultiSegmentBeam};
 pub use crate::emergence::{EmergenceDetector, EmergenceResult};
+pub use crate::graph::{FleetGraph, RigidityResult};
+pub use crate::pythagorean48::{TrustTopology, TrustVector};
+pub use crate::tile::{FleetTile, TileCoordination};
+pub use crate::zhc::ZhcConsensus;
 
 /// Unified fleet coordination configuration
 #[derive(Clone, Debug, Serialize, Deserialize)]
@@ -56,7 +56,8 @@ impl FleetCoordinate {
 
     pub fn add_agent(&mut self, id: u64, position: [f64; 2], capabilities: Vec<String>) {
         self.graph.add_agent(id, position, capabilities);
-        self.zhc.add_tile(id, [position[0], position[1], 0.0], vec![]);
+        self.zhc
+            .add_tile(id, [position[0], position[1], 0.0], vec![]);
     }
 
     pub fn add_trust_edge(&mut self, a: u64, b: u64) {
@@ -70,7 +71,8 @@ impl FleetCoordinate {
         let rigidity = self.graph.check_laman_rigidity();
         let zhc_consensus = self.zhc.run_consensus();
         let emergence = EmergenceDetector::detect(rigidity.V, rigidity.E, 1);
-        let is_self = rigidity.is_rigid && zhc_consensus.is_consistent && !emergence.emergence_detected;
+        let is_self =
+            rigidity.is_rigid && zhc_consensus.is_consistent && !emergence.emergence_detected;
 
         FleetAnalysisReport {
             rigidity: rigidity.clone(),
@@ -159,11 +161,9 @@ mod tests {
     #[test]
     fn test_trust_encoding_batch() {
         let fleet = FleetCoordinate::new(Config::default());
-        let batch = fleet.trust_encoder().encode_batch(&[
-            [0.6, 0.8],
-            [0.8, 0.6],
-            [-0.6, 0.8],
-        ]);
+        let batch = fleet
+            .trust_encoder()
+            .encode_batch(&[[0.6, 0.8], [0.8, 0.6], [-0.6, 0.8]]);
         assert_eq!(batch.len(), 3);
     }
 }

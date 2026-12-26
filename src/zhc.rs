@@ -68,7 +68,11 @@ impl ZhcTile {
     }
 
     /// Check if this tile's gradient is consistent with neighbors
-    fn check_consistency(&self, neighbor_states: &HashMap<u64, [f64; 3]>, tolerance: f64) -> ConsensusVote {
+    fn check_consistency(
+        &self,
+        neighbor_states: &HashMap<u64, [f64; 3]>,
+        tolerance: f64,
+    ) -> ConsensusVote {
         let grad = self.gradient();
         if grad == [0.0, 0.0, 0.0] {
             return ConsensusVote::Unanimous;
@@ -78,7 +82,13 @@ impl ZhcTile {
         let mut aligned_count = 0;
         for (&nid, &nstate) in neighbor_states {
             if self.neighbors.contains(&nid) {
-                let ngrad = Self { id: 0, state: nstate, neighbors: vec![], cycle_id: None }.gradient();
+                let ngrad = Self {
+                    id: 0,
+                    state: nstate,
+                    neighbors: vec![],
+                    cycle_id: None,
+                }
+                .gradient();
                 let dot = grad[0] * ngrad[0] + grad[1] * ngrad[1] + grad[2] * ngrad[2];
                 if dot > tolerance {
                     aligned_count += 1;
@@ -129,7 +139,15 @@ impl ZhcConsensus {
     pub fn add_tile(&mut self, id: u64, state: [f64; 3], neighbors: Vec<u64>) {
         let idx = self.tiles.len();
         self.tile_index.insert(id, idx);
-        self.tiles.insert(id, ZhcTile { id, state, neighbors, cycle_id: None });
+        self.tiles.insert(
+            id,
+            ZhcTile {
+                id,
+                state,
+                neighbors,
+                cycle_id: None,
+            },
+        );
     }
 
     /// O(1) tile lookup by ID
