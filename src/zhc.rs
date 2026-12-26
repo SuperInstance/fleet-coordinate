@@ -125,7 +125,7 @@ impl ZhcConsensus {
         let total = self.tiles.len();
         ConsensusResult {
             is_consistent: total > 0 && aligned == total,
-            deviation: (total > 0).then(|| conflicted.len() as f64 / total as f64),
+            deviation: (total > 0).then_some(conflicted.len() as f64 / total as f64),
             information_bits: if aligned > 0 {
                 (aligned as f64).log2()
             } else {
