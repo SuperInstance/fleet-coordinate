@@ -37,31 +37,47 @@ pub enum BoundaryCondition {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct Material {
     pub youngs_modulus: f64, // GPa
-    pub density: f64,         // g/cm³
+    pub density: f64,        // g/cm³
     pub yield_strength: f64, // MPa
 }
 
 impl Material {
     pub fn cedar() -> Self {
-        Self { youngs_modulus: 6.0, density: 0.4, yield_strength: 40.0 }
+        Self {
+            youngs_modulus: 6.0,
+            density: 0.4,
+            yield_strength: 40.0,
+        }
     }
     pub fn oak() -> Self {
-        Self { youngs_modulus: 12.0, density: 0.7, yield_strength: 80.0 }
+        Self {
+            youngs_modulus: 12.0,
+            density: 0.7,
+            yield_strength: 80.0,
+        }
     }
     pub fn fiberglass() -> Self {
-        Self { youngs_modulus: 30.0, density: 2.0, yield_strength: 200.0 }
+        Self {
+            youngs_modulus: 30.0,
+            density: 2.0,
+            yield_strength: 200.0,
+        }
     }
     pub fn steel() -> Self {
-        Self { youngs_modulus: 200.0, density: 7.8, yield_strength: 600.0 }
+        Self {
+            youngs_modulus: 200.0,
+            density: 7.8,
+            yield_strength: 600.0,
+        }
     }
 }
 
 /// Cross-sectional shape of a beam
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct CrossSection {
-    pub area: f64,      // mm²
-    pub ix: f64,        // second moment of area, mm⁴
-    pub radius: f64,    // effective radius, mm
+    pub area: f64,   // mm²
+    pub ix: f64,     // second moment of area, mm⁴
+    pub radius: f64, // effective radius, mm
 }
 
 impl CrossSection {
@@ -85,7 +101,7 @@ impl CrossSection {
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct SegmentConfig {
     pub id: usize,
-    pub length: f64,        // mm
+    pub length: f64, // mm
     pub material: Material,
     pub section: CrossSection,
     pub left_bc: BoundaryCondition,
@@ -123,16 +139,27 @@ impl MultiSegmentBeam {
     }
 }
 
-/// Joint state vector — the R⁴ × 2 compatibility vector
-/// (T, M, y, θ) at left side and right side of one joint
+/// The beam on both sides of an interior support. Moments are positive when
+/// they sag, deflection and load are positive downwards.
 #[derive(Clone, Debug, Serialize, Deserialize, Default)]
 pub struct JointState {
-    pub T_left: f64,  pub M_left: f64,  pub y_left: f64,  pub theta_left: f64,
-    pub T_right: f64, pub M_right: f64, pub y_right: f64, pub theta_right: f64,
+    /// Shear force (N).
+    pub T_left: f64,
+    /// Bending moment (N mm).
+    pub M_left: f64,
+    /// Deflection (mm).
+    pub y_left: f64,
+    /// Slope (rad).
+    pub theta_left: f64,
+    pub T_right: f64,
+    pub M_right: f64,
+    pub y_right: f64,
+    pub theta_right: f64,
 }
 
 impl JointState {
-    /// Compute the residual (difference between left and right states)
+    /// Differences that must vanish at a support: moment, deflection and slope.
+    /// The first entry, the shear jump, is the support reaction and need not.
     pub fn residual(&self) -> [f64; 4] {
         [
             self.T_left - self.T_right,
@@ -141,128 +168,146 @@ impl JointState {
             self.theta_left - self.theta_right,
         ]
     }
-
-    /// Norm of the residual vector
     pub fn residual_norm(&self) -> f64 {
-        let r = self.residual();
-        (r[0]*r[0] + r[1]*r[1] + r[2]*r[2] + r[3]*r[3]).sqrt()
+        let [_, m, y, t] = self.residual();
+        (m * m + y * y + t * t).sqrt()
     }
-
-    /// True if residual norm is below tolerance (consensus reached)
+    /// True when [`Self::residual_norm`] is below `tolerance`.
     pub fn consensus_reached(&self, tolerance: f64) -> bool {
         self.residual_norm() < tolerance
     }
-
-    /// Create from a flat array [T_left, M_left, y_left, theta_left, T_right, ...]
     pub fn from_array(a: &[f64; 8]) -> Self {
         Self {
-            T_left: a[0], M_left: a[1], y_left: a[2], theta_left: a[3],
-            T_right: a[4], M_right: a[5], y_right: a[6], theta_right: a[7],
+            T_left: a[0],
+            M_left: a[1],
+            y_left: a[2],
+            theta_left: a[3],
+            T_right: a[4],
+            M_right: a[5],
+            y_right: a[6],
+            theta_right: a[7],
         }
     }
-
-    /// Flatten to array
     pub fn to_array(&self) -> [f64; 8] {
-        [self.T_left, self.M_left, self.y_left, self.theta_left,
-         self.T_right, self.M_right, self.y_right, self.theta_right]
+        [
+            self.T_left,
+            self.M_left,
+            self.y_left,
+            self.theta_left,
+            self.T_right,
+            self.M_right,
+            self.y_right,
+            self.theta_right,
+        ]
     }
 }
 
-/// Result of joint equilibrium solving
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct JointEquilibrium {
     pub joint_states: Vec<JointState>,
+    /// The largest slope mismatch is below the solver's tolerance.
     pub consensus_reached: bool,
-    pub rounds: usize,
+    /// Largest slope mismatch across a support (rad).
     pub final_residual_norm: f64,
 }
 
+/// Continuous beam on simple supports under a uniform load, by the
+/// three-moment equation.
 #[derive(Clone)]
-/// Beam solver — joint equilibrium via Newton-Raphson in R^{4(N-1)}
 pub struct BeamSolver {
     tolerance: f64,
-    max_iterations: usize,
 }
 
 impl BeamSolver {
     pub fn new(tolerance: f64) -> Self {
-        Self { tolerance, max_iterations: 500 }
+        Self { tolerance }
     }
 
-    /// Solve joint equilibrium for a multi-segment beam
-    ///
-    /// Algorithm:
-    /// 1. Initialize joint state guesses (zero internal forces)
-    /// 2. For each segment, integrate Euler elastica via shooting
-    /// 3. Collect residuals at each joint: R_j = state_left - state_right
-    /// 4. Newton-Raphson step in R^{4(N-1)}
-    /// 5. Iterate until ||R||₂ < tolerance or max iterations
-    ///
-    /// This is O(N) in segment count — each iteration is one forward pass.
+    /// Segments must be in a row, joint `i` joining segments `i` and `i + 1`,
+    /// with every end `Pinned` or `Roller`. Anything else is not supported.
     pub fn solve(&self, beam: &MultiSegmentBeam) -> Result<JointEquilibrium, String> {
-        let n_joints = beam.joint_count();
-        if n_joints == 0 {
-            return Err("Beam has no interior joints".to_string());
+        let n = beam.segments.len();
+        if n < 2 || beam.joints.len() != n - 1 {
+            return Err("need n segments joined by n - 1 joints, n at least 2".to_string());
+        }
+        if beam
+            .joints
+            .iter()
+            .enumerate()
+            .any(|(i, j)| j.left_segment_id != i || j.right_segment_id != i + 1)
+        {
+            return Err("not supported: joints must join neighbouring segments in order".into());
+        }
+        let supported = |b: &BoundaryCondition| {
+            matches!(b, BoundaryCondition::Pinned | BoundaryCondition::Roller)
+        };
+        if beam
+            .segments
+            .iter()
+            .any(|s| !supported(&s.left_bc) || !supported(&s.right_bc))
+        {
+            return Err("not supported: only Pinned or Roller ends".to_string());
+        }
+        let q = beam.distributed_load;
+        let spans: Vec<(f64, f64)> = beam.segments.iter().map(|s| (s.length, s.EI())).collect();
+        let positive = |x: f64| x.is_finite() && x > 0.0;
+        if !q.is_finite() || spans.iter().any(|&(l, ei)| !positive(l) || !positive(ei)) {
+            return Err("load must be finite; lengths and stiffnesses positive".to_string());
         }
 
-        // Initialize joint state (zero internal forces, flat beam)
-        let mut states: Vec<JointState> = (0..n_joints)
-            .map(|_| JointState {
-                T_left: 0.0, M_left: 0.0, y_left: 0.0, theta_left: 0.0,
-                T_right: 0.0, M_right: 0.0, y_right: 0.0, theta_right: 0.0,
+        // Three-moment equation, solved by the tridiagonal (Thomas) algorithm.
+        let flex: Vec<f64> = spans.iter().map(|&(l, ei)| l / ei).collect();
+        let mut diag: Vec<f64> = (0..n - 1).map(|i| 2.0 * (flex[i] + flex[i + 1])).collect();
+        let mut rhs: Vec<f64> = (0..n - 1)
+            .map(|i| {
+                let term = |k: usize| flex[k] * spans[k].0 * spans[k].0;
+                -q / 4.0 * (term(i) + term(i + 1))
             })
             .collect();
-
-        for round in 0..self.max_iterations {
-            // Compute residuals for all joints
-            let mut total_residual_norm = 0.0;
-            for (j, joint) in beam.joints.iter().enumerate() {
-                let seg_left = &beam.segments[joint.left_segment_id];
-                let seg_right = &beam.segments[joint.right_segment_id];
-
-                // Simplified: use Euler elastica linear approximation
-                // In full implementation: shooting method integration
-                let q = beam.distributed_load;
-                let L_left = seg_left.length;
-                let L_right = seg_right.length;
-                let EI_left = seg_left.EI();
-                let EI_right = seg_right.EI();
-
-                // Linear approximation for demonstration:
-                // M at joint = q * L² / 8 for simply supported
-                let M_joint_left = 0.125 * q * L_left * L_left;
-                let M_joint_right = 0.125 * q * L_right * L_right;
-
-                states[j].M_left = M_joint_left;
-                states[j].M_right = M_joint_right;
-                states[j].T_left = q * L_left / 2.0;
-                states[j].T_right = q * L_right / 2.0;
-                states[j].y_left = 0.0;
-                states[j].y_right = 0.0;
-                states[j].theta_left = M_joint_left * L_left / (3.0 * EI_left);
-                states[j].theta_right = M_joint_right * L_right / (3.0 * EI_right);
-
-                total_residual_norm += states[j].residual_norm();
-            }
-
-            // Check convergence
-            if (total_residual_norm / n_joints as f64) < self.tolerance {
-                return Ok(JointEquilibrium {
-                    consensus_reached: true,
-                    joint_states: states,
-                    rounds: round + 1,
-                    final_residual_norm: total_residual_norm,
-                });
-            }
+        for i in 1..n - 1 {
+            let f = flex[i] / diag[i - 1];
+            diag[i] -= f * flex[i];
+            rhs[i] -= f * rhs[i - 1];
+        }
+        // Moments at all n + 1 supports; the two outer ones are zero.
+        let mut m = vec![0.0; n + 1];
+        for i in (0..n - 1).rev() {
+            m[i + 1] = (rhs[i] - flex[i + 1] * m[i + 2]) / diag[i];
         }
 
-        // Max iterations reached
-        let final_norm = states.iter().map(|s| s.residual_norm()).sum::<f64>() / n_joints as f64;
+        let joint_states: Vec<JointState> = (1..n)
+            .map(|k| {
+                let (l1, ei1) = spans[k - 1];
+                let (l2, ei2) = spans[k];
+                JointState {
+                    T_left: -q * l1 / 2.0 + (m[k] - m[k - 1]) / l1,
+                    T_right: q * l2 / 2.0 + (m[k + 1] - m[k]) / l2,
+                    M_left: m[k],
+                    M_right: m[k],
+                    y_left: 0.0,
+                    y_right: 0.0,
+                    theta_left: -q * l1.powi(3) / (24.0 * ei1)
+                        - l1 * (m[k - 1] + 2.0 * m[k]) / (6.0 * ei1),
+                    theta_right: q * l2.powi(3) / (24.0 * ei2)
+                        + l2 * (2.0 * m[k] + m[k + 1]) / (6.0 * ei2),
+                }
+            })
+            .collect();
+        let worst = joint_states
+            .iter()
+            .map(|s| (s.theta_left - s.theta_right).abs())
+            .fold(0.0_f64, f64::max);
+        if joint_states
+            .iter()
+            .flat_map(JointState::to_array)
+            .any(|x| !x.is_finite())
+        {
+            return Err("result does not fit in f64".to_string());
+        }
         Ok(JointEquilibrium {
-            consensus_reached: false,
-            joint_states: states,
-            rounds: self.max_iterations,
-            final_residual_norm: final_norm,
+            consensus_reached: worst < self.tolerance,
+            final_residual_norm: worst,
+            joint_states,
         })
     }
 }
@@ -273,14 +318,16 @@ mod tests {
 
     fn make_two_segment_beam() -> MultiSegmentBeam {
         let seg1 = SegmentConfig {
-            id: 0, length: 1000.0,
+            id: 0,
+            length: 1000.0,
             material: Material::oak(),
             section: CrossSection::circular(20.0),
             left_bc: BoundaryCondition::Pinned,
             right_bc: BoundaryCondition::Pinned,
         };
         let seg2 = SegmentConfig {
-            id: 1, length: 1000.0,
+            id: 1,
+            length: 1000.0,
             material: Material::oak(),
             section: CrossSection::circular(20.0),
             left_bc: BoundaryCondition::Pinned,
@@ -288,7 +335,11 @@ mod tests {
         };
         MultiSegmentBeam {
             segments: vec![seg1, seg2],
-            joints: vec![JointConfig { left_segment_id: 0, right_segment_id: 1, equilibrium_tolerance: 1e-6 }],
+            joints: vec![JointConfig {
+                left_segment_id: 0,
+                right_segment_id: 1,
+                equilibrium_tolerance: 1e-6,
+            }],
             distributed_load: 0.001, // N/mm
         }
     }
@@ -298,14 +349,20 @@ mod tests {
         let beam = make_two_segment_beam();
         let solver = BeamSolver::new(1e-4);
         let result = solver.solve(&beam).unwrap();
-        assert!(result.rounds < 500);
+        assert!(result.consensus_reached);
     }
 
     #[test]
     fn test_joint_state_residual() {
         let state = JointState {
-            T_left: 1.0, M_left: 2.0, y_left: 3.0, theta_left: 4.0,
-            T_right: 1.0, M_right: 2.0, y_right: 3.0, theta_right: 4.0, // perfect match
+            T_left: 1.0,
+            M_left: 2.0,
+            y_left: 3.0,
+            theta_left: 4.0,
+            T_right: 1.0,
+            M_right: 2.0,
+            y_right: 3.0,
+            theta_right: 4.0, // perfect match
         };
         assert!(state.consensus_reached(1e-9));
     }

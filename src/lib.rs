@@ -1,28 +1,22 @@
-//! fleet-coordinate — Geometric constraint satisfaction for fleet coordination
-//!
-//! Unifies three mathematical results: Zero Holonomy Consensus (ZHC),
-//! Beam Joint Equilibrium, and Pythagorean48 trust topology.
-//!
-//! Key theorem: A fleet with Laman-rigid constraint topology
-//! (2V-3 edges, no over-constrained cycles) is provably
-//! self-coordinating without voting.
+//! Checks on a small agent graph: planar rigidity, agreement between
+//! neighbouring state directions, a 48-direction table, and a continuous-beam solver.
 
-pub mod zhc;
 pub mod beam;
-pub mod pythagorean48;
-pub mod graph;
-pub mod tile;
 pub mod emergence;
+pub mod graph;
 pub mod integration;
+pub mod pythagorean48;
+pub mod tile;
+pub mod zhc;
 
 // Re-export the primary types
-pub use zhc::{ZhcConsensus, ConsensusResult};
-pub use beam::{BeamSolver, JointEquilibrium, MultiSegmentBeam, JointState};
-pub use pythagorean48::{TrustTopology, TrustVector};
-pub use graph::{FleetGraph, RigidityResult};
-pub use tile::{FleetTile, TileCoordination};
+pub use beam::{BeamSolver, JointEquilibrium, JointState, MultiSegmentBeam};
 pub use emergence::{EmergenceDetector, EmergenceResult};
-pub use integration::{FleetCoordinate, Config};
+pub use graph::{FleetGraph, RigidityResult};
+pub use integration::{Config, FleetCoordinate};
+pub use pythagorean48::{TrustTopology, TrustVector};
+pub use tile::{FleetTile, TileCoordination};
+pub use zhc::{ConsensusResult, ZhcConsensus};
 
 /// Maximum neighbors for rigidity (Laman's theorem: 2V-3)
 pub const MAX_RIGID_NEIGHBORS: usize = 12;

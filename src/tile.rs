@@ -17,7 +17,11 @@ pub struct TileBounds {
 
 impl TileBounds {
     pub fn new(max_deviation: f64, max_age: u32, min_agreement: usize) -> Self {
-        Self { max_deviation, max_age, min_agreement }
+        Self {
+            max_deviation,
+            max_age,
+            min_agreement,
+        }
     }
 
     /// Check if a given deviation is within bounds
@@ -93,18 +97,26 @@ impl TileCoordination {
         }
     }
 
-    pub fn add_tile(&mut self, tile: FleetTile) {
-        if !self.tiles.iter().any(|t| t.question == tile.question) {
-            self.tiles.push(tile.clone());
-            self.pending_tiles.push(tile.question.clone());
+    /// False, keeping the first one, if a tile with this question is already held.
+    pub fn add_tile(&mut self, tile: FleetTile) -> bool {
+        if self.tiles.iter().any(|t| t.question == tile.question) {
+            return false;
         }
+        self.pending_tiles.push(tile.question.clone());
+        self.tiles.push(tile);
+        true
     }
 
-    pub fn mark_consensus(&mut self, question: &str) {
+    /// Record the caller's decision. False if no tile has this question.
+    pub fn mark_consensus(&mut self, question: &str) -> bool {
+        if !self.tiles.iter().any(|t| t.question == question) {
+            return false;
+        }
         self.pending_tiles.retain(|q| q != question);
-        if !self.consensus_tiles.contains(&question.to_string()) {
+        if !self.consensus_tiles.iter().any(|q| q == question) {
             self.consensus_tiles.push(question.to_string());
         }
+        true
     }
 
     pub fn tile_count(&self) -> usize {
@@ -120,6 +132,9 @@ pub fn tile_to_glue(tile: &FleetTile) -> Vec<u8> {
         "question": tile.question,
         "answer": tile.answer,
         "author": tile.author,
+        "domain": tile.domain,
+        "tags": tile.tags,
+        "timestamp": tile.timestamp,
     });
     serde_json::to_vec(&msg).unwrap_or_default()
 }
@@ -132,8 +147,13 @@ pub fn glue_to_tile(data: &[u8]) -> Option<FleetTile> {
         question: msg["question"].as_str()?.to_string(),
         answer: msg["answer"].as_str()?.to_string(),
         domain: msg["domain"].as_str().map(String::from),
-        tags: msg["tags"].as_array()
-            .map(|arr| arr.iter().filter_map(|v| v.as_str().map(String::from)).collect())
+        tags: msg["tags"]
+            .as_array()
+            .map(|arr| {
+                arr.iter()
+                    .filter_map(|v| v.as_str().map(String::from))
+                    .collect()
+            })
             .unwrap_or_default(),
         author: msg["author"].as_str().unwrap_or("fleet").to_string(),
         timestamp: msg["timestamp"].as_f64().unwrap_or(0.0),
@@ -158,8 +178,16 @@ mod tests {
     #[test]
     fn test_coordination_mark_consensus() {
         let mut coord = TileCoordination::new("test".to_string());
-        coord.add_tile(FleetTile::new("test".to_string(), "Q1?".to_string(), "A1".to_string()));
-        coord.add_tile(FleetTile::new("test".to_string(), "Q2?".to_string(), "A2".to_string()));
+        coord.add_tile(FleetTile::new(
+            "test".to_string(),
+            "Q1?".to_string(),
+            "A1".to_string(),
+        ));
+        coord.add_tile(FleetTile::new(
+            "test".to_string(),
+            "Q2?".to_string(),
+            "A2".to_string(),
+        ));
         assert_eq!(coord.tile_count(), 2);
         assert_eq!(coord.pending_tiles.len(), 2);
         coord.mark_consensus("Q1?");
@@ -174,7 +202,6 @@ mod tests {
         assert!(bounds.check_bounds(1.0));
         assert!(!bounds.check_bounds(1.1));
     }
-
 
     #[test]
     fn test_tilebounds_default_fleet() {

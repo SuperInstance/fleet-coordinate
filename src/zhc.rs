@@ -1,19 +1,5 @@
-//! Zero Holonomy Consensus — ZHC from holonomy-consensus, re-exported for fleet-coordinate
-//!
-//! Traditional consensus uses voting (O(N²) messages). ZHC uses geometry instead.
-//! Each agent computes its state relative to the known constraint graph topology —
-//! no asking anyone. The geometry IS the coordinate system.
-//!
-//! Key properties:
-//! - O(1) messages per round (vs O(N²) for PBFT)
-//! - ZHC geometric consistency: closed loops sum to identity
-//! - Note: ZHC is NOT Byzantine fault tolerance. FLP (1985) shows no deterministic
-//!   async consensus with crash faults. ZHC provides a geometric invariant, not consensus.
-//! - 38ms latency (vs 412ms for PBFT @ 10 nodes)
-//!
-//! The mathematical basis: Holonomy around any closed loop in the constraint
-//! graph is zero. This is a theorem from differential geometry applied to
-//! distributed systems.
+//! Agreement check between neighbouring state directions. It compares dot
+//! products of unit vectors; it does not compute holonomy.
 
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -27,25 +13,16 @@ pub struct ConsensusResult {
     /// True if all tiles are locally consistent (zero holonomy)
     pub is_consistent: bool,
     /// Sum of squared deviations from identity (0 = perfect consistency)
-    pub deviation: f64,
+    /// Share of tiles in conflict; `None` when there are no tiles.
+    pub deviation: Option<f64>,
     /// Tiles that voted CONFLICT (if any)
     pub conflicted_tiles: Vec<u64>,
+    /// Tiles that could not be judged: no usable state, or a neighbour without one.
+    pub unknown_tiles: Vec<u64>,
     /// Information content: I = -log|Hol(γ)| per cycle
     pub information_bits: f64,
 }
 
-/// One vote from a tile during consensus
-#[derive(Clone, Debug, PartialEq, Serialize, Deserialize)]
-pub enum ConsensusVote {
-    /// Local gradient is zero — tile is at a constraint extremum
-    Unanimous,
-    /// Local gradient projects stably onto constraint surface
-    Aligned,
-    /// Local gradient projection is unstable — geometric inconsistency
-    Conflict,
-}
-
-/// A tile in the ZHC network
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ZhcTile {
     pub id: u64,
@@ -55,136 +32,110 @@ pub struct ZhcTile {
     pub cycle_id: Option<u64>,
 }
 
-impl ZhcTile {
-    /// Compute the local gradient — direction of steepest constraint satisfaction
-    fn gradient(&self) -> [f64; 3] {
-        let [sx, sy, sz] = self.state;
-        let mag = (sx * sx + sy * sy + sz * sz).sqrt();
-        if mag < 1e-10 {
-            [0.0, 0.0, 0.0]
-        } else {
-            [sx / mag, sy / mag, sz / mag]
-        }
+/// Unit vector, or `None` for a zero or non-finite state.
+fn direction(state: [f64; 3]) -> Option<[f64; 3]> {
+    let big = state.iter().fold(0.0_f64, |m, x| m.max(x.abs()));
+    if state.iter().any(|x| !x.is_finite()) || big == 0.0 {
+        return None;
     }
-
-    /// Check if this tile's gradient is consistent with neighbors
-    fn check_consistency(&self, neighbor_states: &HashMap<u64, [f64; 3]>, tolerance: f64) -> ConsensusVote {
-        let grad = self.gradient();
-        if grad == [0.0, 0.0, 0.0] {
-            return ConsensusVote::Unanimous;
-        }
-
-        // Check if neighbors have consistent gradients
-        let mut aligned_count = 0;
-        for (&nid, &nstate) in neighbor_states {
-            if self.neighbors.contains(&nid) {
-                let ngrad = Self { id: 0, state: nstate, neighbors: vec![], cycle_id: None }.gradient();
-                let dot = grad[0] * ngrad[0] + grad[1] * ngrad[1] + grad[2] * ngrad[2];
-                if dot > tolerance {
-                    aligned_count += 1;
-                }
-            }
-        }
-
-        if aligned_count == self.neighbors.len() {
-            ConsensusVote::Aligned
-        } else {
-            ConsensusVote::Conflict
-        }
-    }
+    let s = state.map(|x| x / big);
+    let mag = s.iter().map(|x| x * x).sum::<f64>().sqrt();
+    Some(s.map(|x| x / mag))
 }
 
-/// Zero Holonomy Consensus engine
-///
-/// # Example
-///
-/// ```
-/// use fleet_coordinate::zhc::{ZhcConsensus, ConsensusResult};
-///
-/// let mut zhc = ZhcConsensus::new(0.5);
-/// zhc.add_tile(1, [0.6, 0.8, 0.0], vec![2, 3]);
-/// zhc.add_tile(2, [0.6, 0.8, 0.0], vec![1, 3]);
-/// zhc.add_tile(3, [0.6, 0.8, 0.0], vec![1, 2]);
-///
-/// let result = zhc.run_consensus();
-/// assert!(result.is_consistent);
-/// ```
 #[derive(Clone, Debug, Serialize, Deserialize)]
 pub struct ZhcConsensus {
     tolerance: f64,
     tiles: HashMap<u64, ZhcTile>,
-    tile_index: HashMap<u64, usize>,
 }
 
 impl ZhcConsensus {
+    /// `tolerance` is the cosine two neighbouring states must exceed to agree.
     pub fn new(tolerance: f64) -> Self {
         Self {
             tolerance,
             tiles: HashMap::new(),
-            tile_index: HashMap::new(),
         }
     }
 
-    /// Add a tile to the consensus network
+    /// Add a tile, or replace the one with this id.
     pub fn add_tile(&mut self, id: u64, state: [f64; 3], neighbors: Vec<u64>) {
-        let idx = self.tiles.len();
-        self.tile_index.insert(id, idx);
-        self.tiles.insert(id, ZhcTile { id, state, neighbors, cycle_id: None });
+        self.tiles.insert(
+            id,
+            ZhcTile {
+                id,
+                state,
+                neighbors,
+                cycle_id: None,
+            },
+        );
     }
 
-    /// O(1) tile lookup by ID
-    /// Run one round of ZHC consensus
-    ///
-    /// Unlike PBFT (which requires O(N²) message exchanges), ZHC runs
-    /// entirely locally — each tile checks consistency against its neighbors
-    /// using only the graph topology (which is public knowledge).
-    pub fn run_consensus(&self) -> ConsensusResult {
-        let mut conflicted = Vec::new();
-        let mut total_deviation = 0.0;
-        let mut aligned_count = 0;
+    /// Set the state of an existing tile. False if there is none.
+    pub fn set_state(&mut self, id: u64, state: [f64; 3]) -> bool {
+        self.tiles.get_mut(&id).map(|t| t.state = state).is_some()
+    }
 
-        for (id, tile) in &self.tiles {
-            let neighbor_states: HashMap<u64, [f64; 3]> = tile
-                .neighbors
-                .iter()
-                .filter_map(|&nid| self.tiles.get(&nid).map(|t| (nid, t.state)))
-                .collect();
-
-            let vote = tile.check_consistency(&neighbor_states, self.tolerance);
-
-            match vote {
-                ConsensusVote::Unanimous => {
-                    aligned_count += 1;
-                }
-                ConsensusVote::Aligned => {
-                    aligned_count += 1;
-                }
-                ConsensusVote::Conflict => {
-                    conflicted.push(*id);
-                    total_deviation += 1.0;
+    /// Join two existing tiles, keeping their states.
+    pub fn add_neighbors(&mut self, a: u64, b: u64) -> bool {
+        if a == b || !self.tiles.contains_key(&a) || !self.tiles.contains_key(&b) {
+            return false;
+        }
+        for (x, y) in [(a, b), (b, a)] {
+            if let Some(t) = self.tiles.get_mut(&x) {
+                if !t.neighbors.contains(&y) {
+                    t.neighbors.push(y);
                 }
             }
         }
+        true
+    }
+
+    /// `is_consistent` is true only when there is at least one tile and every
+    /// tile was judged and agrees with all its neighbours.
+    pub fn run_consensus(&self) -> ConsensusResult {
+        let mut conflicted = Vec::new();
+        let mut unknown = Vec::new();
+        let mut aligned = 0usize;
+
+        for (&id, tile) in &self.tiles {
+            let own = direction(tile.state);
+            let others: Vec<Option<[f64; 3]>> = tile
+                .neighbors
+                .iter()
+                .map(|n| self.tiles.get(n).and_then(|t| direction(t.state)))
+                .collect();
+            let disagrees = |o: &[f64; 3]| {
+                own.is_some_and(|g| {
+                    let dot = g[0] * o[0] + g[1] * o[1] + g[2] * o[2];
+                    dot.is_nan() || self.tolerance.is_nan() || dot <= self.tolerance
+                })
+            };
+            if others.iter().flatten().any(disagrees) {
+                conflicted.push(id);
+            } else if own.is_none() || others.iter().any(Option::is_none) {
+                unknown.push(id);
+            } else {
+                aligned += 1;
+            }
+        }
+        conflicted.sort_unstable();
+        unknown.sort_unstable();
 
         let total = self.tiles.len();
-        let is_consistent = conflicted.is_empty();
-
-        // Information content: log₂ of the number of consistent cycles
-        let information_bits = if total > 0 {
-            (aligned_count as f64).log2().max(0.0)
-        } else {
-            0.0
-        };
-
         ConsensusResult {
-            is_consistent,
-            deviation: total_deviation / total as f64,
+            is_consistent: total > 0 && aligned == total,
+            deviation: (total > 0).then_some(conflicted.len() as f64 / total as f64),
+            information_bits: if aligned > 0 {
+                (aligned as f64).log2()
+            } else {
+                0.0
+            },
             conflicted_tiles: conflicted,
-            information_bits,
+            unknown_tiles: unknown,
         }
     }
 
-    /// Number of tiles in the consensus network
     pub fn tile_count(&self) -> usize {
         self.tiles.len()
     }
@@ -205,7 +156,7 @@ mod tests {
         let result = zhc.run_consensus();
         assert!(result.is_consistent);
         assert!(result.conflicted_tiles.is_empty());
-        assert!(result.deviation < 0.1);
+        assert!(result.deviation.unwrap() < 0.1);
     }
 
     #[test]
@@ -222,12 +173,13 @@ mod tests {
     }
 
     #[test]
-    fn test_zeros_state_unanimous() {
+    fn test_zeros_state_is_unknown() {
         let mut zhc = ZhcConsensus::new(0.5);
-        // Zero state = unanimous (no gradient to project)
+        // A zero state has no direction, so nothing was shown.
         zhc.add_tile(1, [0.0, 0.0, 0.0], vec![]);
 
         let result = zhc.run_consensus();
-        assert!(result.is_consistent);
+        assert!(!result.is_consistent);
+        assert_eq!(result.unknown_tiles, vec![1]);
     }
 }
